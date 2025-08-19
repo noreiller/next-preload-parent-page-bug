@@ -1,6 +1,7 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app) to reproduce the bug loading the chunks of the parent page
 
-## Getting Started
+
+## How to reproduce the bug
 
 First, run the development server:
 
@@ -14,23 +15,44 @@ pnpm dev
 bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) with your browser to load the parent page.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Please open the Network tab of the browser Dev Tools and click on the `go to child page` link.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Once, the page is loaded, please refresh the page to force the full server side render.
 
-## Learn More
+You should be able to see the following result: the 2 `page.js` chunks of the current and the parent pages are loaded.
 
-To learn more about Next.js, take a look at the following resources:
+![The network tab of the browser Dev Tools showing the 2 chunks of the current and the parent pages](image.png)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Origin of the bug
 
-## Deploy on Vercel
+The `ClientReferenceManifestPlugin` [webpack plugin](https://github.com/vercel/next.js/blob/v15.4.7/packages/next/src/build/webpack/plugins/flight-manifest-plugin.ts) is responsible of creating the manifest of each page. It checks every segment of a page and merge the manifests of the parent segments. The merge task takes into account the segments of the page but the final part (See function [entryNameToGroupName](https://github.com/vercel/next.js/blob/v15.4.7/packages/next/src/build/webpack/plugins/flight-manifest-plugin.ts#L164-L187)).
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Once the page manifest is generated, it's associated to a group which does not consider that when a module is used both in a `layout.js` and a `page.js` file in the same segemnt level, the `layout.js` manifest has more priority than the `page.js` manifest. Otherwise, a child page would load the `page.js` chunks in addition to the `layout.js` chunks. Which is the current behavior right now.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## More explainations
+
+The page tree of the reproducible is the following:
+
+```js
+├── layout.js   (using `next/script`)
+├── page.js     (using `next/script`)
+└── child
+    └── page.js (NOT using `next/script`)
+```
+
+Each page manifest will be associated to a group name this way:
+
+```js
+├── layout.js   ⟶ `app`
+├── page.js     ⟶ `app`
+└── child
+    └── page.js ⟶ `app/child`
+```
+
+At first, the manifest of the child `page.js` file includes the `next/script` module because it's used in the `layout.js` file. For now, the associated chunks to the `next/script` module are the ones from the `layout.js` file.
+
+But, since both the `layout.js` file and the parent `page.js` file are associated in the same group (`app`), the next segment iteration will associate the chunks of the parent `page.js` file to the `next/script` module.
